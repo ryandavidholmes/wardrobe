@@ -186,6 +186,7 @@
 <div class="toast" id="toast"></div>
 
 <script src="catalog.js?v=92c0bc93"></script>
+<script src="outfits.js?v=1"></script>
 <script>
 const CATS = ['Outerwear', 'Tops', 'Bottoms', 'Footwear', 'Accessories'];
 const $ = s => document.querySelector(s);
@@ -242,7 +243,14 @@ async function load() {
   for (const [id, b] of BASE) { const l = byId.get(id); const it = l ? { ...b, ...l, custom: false } : { ...b }; if (!it.deleted) out.push(it); }
   for (const l of local) if (!BASE.has(l.id) && !l.deleted) out.push({ qty: 1, size: '', notes: '', wears: 0, lastWorn: null, order: 1e6 + (l.created || 0), ...l, custom: true });
   S.items = out;
-  S.outfits = await DB.all('outfits');
+  // starter outfits ship with the site; changes and deletions on this device win
+  const localO = await DB.all('outfits'), oById = new Map(localO.map(o => [o.id, o]));
+  const seeds = (window.OUTFITS || []).map(o => ({ wears: 0, lastWorn: null, ...o, seed: true }));
+  const seedIds = new Set(seeds.map(o => o.id));
+  S.outfits = [...seeds.map(o => ({ ...o, ...(oById.get(o.id) || {}) })), ...localO.filter(o => !seedIds.has(o.id))]
+    .filter(o => !o.deleted)
+    .map(o => ({ ...o, itemIds: o.itemIds.filter(id => S.items.some(i => i.id === id)) }))
+    .filter(o => o.itemIds.length);
 }
 async function saveItem(it) {
   await DB.put('items', { ...it });
@@ -510,7 +518,7 @@ function outfitPage(id) {
   };
   $('#del').onclick = async () => {
     if (!confirm('Delete this outfit? The pieces stay in your wardrobe.')) return;
-    await DB.del('outfits', id); S.outfits = S.outfits.filter(x => x.id !== id); toast('Outfit deleted'); go('#/outfits');
+    await (o.seed ? DB.put('outfits', { id, deleted: true }) : DB.del('outfits', id)); S.outfits = S.outfits.filter(x => x.id !== id); toast('Outfit deleted'); go('#/outfits');
   };
 }
 function outfitEditor(id) {
@@ -597,7 +605,7 @@ async function morePage() {
       <p>Editing is unlocked here. Other visitors only see a read-only wardrobe.</p>
       <button class="btn alt" id="lock">Lock this device</button></div>
     <div class="panel"><h3>Reset</h3>
-      <p>Clears ${local.length} change${local.length === 1 ? '' : 's'} and ${S.outfits.length} outfit${S.outfits.length === 1 ? '' : 's'} on this device and goes back to the original wardrobe.</p>
+      <p>Clears ${local.length} change${local.length === 1 ? '' : 's'} and outfit changes on this device and goes back to the original wardrobe.</p>
       <button class="btn alt" id="wipe">Reset everything</button></div>`;
   $('#exp').onclick = async () => {
     const data = { app: 'wardrobe', version: 2, exported: new Date().toISOString(), items: await DB.all('items'), outfits: await DB.all('outfits') };
